@@ -18,7 +18,7 @@ enum NavProvider: String, CaseIterable, Identifiable {
 // MARK: - Keychain (all secrets live here, never in UserDefaults)
 
 enum SecretKey: String {
-    case vaultToken, vaultSecretID, maximoAPIKey, orchestrateAPIKey, bobAPIKey, missionControlToken
+    case vaultToken, vaultSecretID, orchestrateAPIKey, bobAPIKey, missionControlToken
 }
 
 enum KeychainStore {
@@ -73,7 +73,6 @@ final class AppSettings: ObservableObject {
     @Published var missionControlURL: String { didSet { d.set(missionControlURL, forKey: "missionControlURL") } }
 
     // Maximo
-    @Published var maximoURL: String { didSet { d.set(maximoURL, forKey: "maximoURL") } }
     @Published var maximoSite: String { didSet { d.set(maximoSite, forKey: "maximoSite") } }
     @Published var maximoOrg: String { didSet { d.set(maximoOrg, forKey: "maximoOrg") } }
     @Published var assetNum: String { didSet { d.set(assetNum, forKey: "assetNum") } }
@@ -98,7 +97,6 @@ final class AppSettings: ObservableObject {
         preferredNav = NavProvider(rawValue: d.string(forKey: "preferredNav") ?? "") ?? .hud
         lowTirePSI = d.object(forKey: "lowTirePSI") as? Double ?? 36.0
         missionControlURL = d.string(forKey: "missionControlURL") ?? ""
-        maximoURL = d.string(forKey: "maximoURL") ?? ""
         maximoSite = d.string(forKey: "maximoSite") ?? "BEDFORD"
         maximoOrg = d.string(forKey: "maximoOrg") ?? "EAGLENA"
         assetNum = d.string(forKey: "assetNum") ?? ""

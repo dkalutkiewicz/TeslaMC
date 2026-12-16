@@ -1,24 +1,33 @@
 import SwiftUI
 
-/// PRIMARY SCREEN – the heads-up display.
-/// Mirror mode flips the HUD content horizontally so it reads correctly when the phone
-/// lies flat on the dash and reflects off the windshield.
+/// PRIMARY SCREEN – Heads-Up Display (Inspired by Screen Shot 2026-12-16 at 3.18.31 PM)
 struct HUDView: View {
     @EnvironmentObject private var hud: HUDViewModel
     @EnvironmentObject private var settings: AppSettings
+    var onCloseToHub: (() -> Void)? = nil
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Theme.background.ignoresSafeArea()
+
             GeometryReader { geo in
                 let landscape = geo.size.width > geo.size.height
-                VStack(spacing: 10) {
-                    HUDContent(landscape: landscape, size: geo.size)
+
+                VStack(spacing: 8) {
+                    HUDTopBar(onCloseToHub: onCloseToHub)
+
+                    HUDMainContent(landscape: landscape, size: geo.size)
                         .scaleEffect(x: settings.mirrorHUD ? -1 : 1, y: 1)
-                    ControlBar()
+
+                    if !hud.minimal {
+                        HUDBottomBar()
+                    }
+
+                    HUDControlBar()
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
             }
         }
         .onAppear { hud.start() }
@@ -28,14 +37,90 @@ struct HUDView: View {
             case .assistant: AssistantView(session: hud.assistant)
             case .destination: DestinationSearchView()
             case .workOrder(let draft): WorkOrderView(draft: draft)
+            case .conditionWorkOrder(let wonum): ConditionWorkOrderView(wonum: wonum).environmentObject(hud)
             }
         }
     }
 }
 
-// MARK: - HUD content
+// MARK: - Top Bar
 
-struct HUDContent: View {
+struct HUDTopBar: View {
+    @EnvironmentObject private var hud: HUDViewModel
+    @EnvironmentObject private var settings: AppSettings
+    var onCloseToHub: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 12) {
+            // Close / Hub back button
+            if let onClose = onCloseToHub {
+                Button(action: onClose) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 14, weight: .bold))
+                        Text("Hub")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Theme.surface, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Connection indicator
+            let isConnected = hud.dataStatus == "Live" || settings.demoMode
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(isConnected ? Theme.lime : Theme.warn)
+                    .frame(width: 8, height: 8)
+                    .shadow(color: isConnected ? Theme.lime.opacity(0.7) : Theme.warn.opacity(0.7), radius: 4)
+
+                Text(isConnected ? "Connected" : hud.dataStatus)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Theme.surface, in: Capsule())
+
+            Spacer()
+
+            // GPS indicator
+            HStack(spacing: 4) {
+                Image(systemName: "location.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(hud.gpsStatus == "GPS" || hud.gpsStatus == "DEMO" ? Theme.navBlue : Theme.warn)
+                Text(hud.gpsStatus)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Theme.surface, in: Capsule())
+
+            // Battery Status Top Pill
+            if let h = hud.health {
+                HStack(spacing: 5) {
+                    Image(systemName: "car.side.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.lime)
+                    Text("\(h.batteryPercent)%")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Theme.surface, in: Capsule())
+            }
+        }
+    }
+}
+
+// MARK: - Main Content Layout
+
+struct HUDMainContent: View {
     let landscape: Bool
     let size: CGSize
     @EnvironmentObject private var hud: HUDViewModel
@@ -44,67 +129,45 @@ struct HUDContent: View {
         if landscape {
             HStack(alignment: .top, spacing: 14) {
                 VStack(spacing: 10) {
-                    StatusRow()
-                    SpeedBlock(size: size, landscape: true)
-                    NavCard()
+                    SpeedAndTurnBlock(size: size, landscape: true)
+                    ConditionBanner()
                     AlertBanner()
                 }
                 if !hud.minimal {
-                    VStack(spacing: 10) {
-                        HUDMapView()
-                            .clipShape(RoundedRectangle(cornerRadius: 20))
-                        HealthStrip()
-                    }
+                    HUDMapView()
+                        .clipShape(RoundedRectangle(cornerRadius: 20))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20)
+                                .stroke(Theme.border, lineWidth: 1)
+                        )
                 }
             }
         } else {
-            VStack(spacing: 10) {
-                StatusRow()
-                SpeedBlock(size: size, landscape: false)
-                NavCard()
+            VStack(spacing: 8) {
+                SpeedAndTurnBlock(size: size, landscape: false)
+
                 if !hud.minimal {
                     HUDMapView()
                         .clipShape(RoundedRectangle(cornerRadius: 20))
-                        .frame(minHeight: 120)
-                    HealthStrip()
+                        .frame(minHeight: 140)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20)
+                                .stroke(Theme.border, lineWidth: 1)
+                        )
                 } else {
                     Spacer(minLength: 0)
                 }
+
+                ConditionBanner()
                 AlertBanner()
             }
         }
     }
 }
 
-// MARK: - Status row
+// MARK: - Center Speed & Next Turn Block
 
-struct StatusRow: View {
-    @EnvironmentObject private var hud: HUDViewModel
-
-    var body: some View {
-        HStack(spacing: 8) {
-            pill(hud.dataStatus, color: hud.dataStatus == "Live" || hud.dataStatus == "Demo data" ? Theme.good : Theme.warn)
-            pill(hud.gpsStatus, color: hud.gpsStatus == "GPS" || hud.gpsStatus == "DEMO" ? Theme.good : Theme.warn)
-            Spacer()
-            if let name = hud.health?.vehicleName {
-                Text(name).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func pill(_ text: String, color: Color) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(text.uppercased()).font(.caption2.weight(.bold))
-        }
-        .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(Theme.panel, in: Capsule())
-    }
-}
-
-// MARK: - Speed
-
-struct SpeedBlock: View {
+struct SpeedAndTurnBlock: View {
     @EnvironmentObject private var hud: HUDViewModel
     @EnvironmentObject private var settings: AppSettings
     let size: CGSize
@@ -120,129 +183,190 @@ struct SpeedBlock: View {
 
     var body: some View {
         let u = Units(metric: settings.useMetric)
-        let fontSize = min(size.width, size.height) * (landscape ? 0.42 : 0.40)
+        let fontSize = min(size.width, size.height) * (landscape ? 0.38 : 0.32)
 
-        HStack(alignment: .center, spacing: 12) {
-            VStack(spacing: -4) {
-                Text("\(u.speed(hud.speedMPS))")
-                    .font(.system(size: fontSize, weight: .heavy, design: .rounded))
-                    .monospacedDigit()
-                    .minimumScaleFactor(0.5)
-                    .lineLimit(1)
-                    .foregroundStyle(speedColor)
-                Text(u.speedUnit)
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(.secondary)
+        VStack(spacing: 8) {
+            // Speedometer & Speed Limit Row
+            HStack(alignment: .center, spacing: 18) {
+                VStack(spacing: -6) {
+                    Text("\(u.speed(hud.speedMPS))")
+                        .font(.system(size: fontSize, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .minimumScaleFactor(0.4)
+                        .lineLimit(1)
+                        .foregroundStyle(speedColor)
+
+                    Text(u.speedUnit)
+                        .font(.system(size: 14, weight: .heavy))
+                        .foregroundStyle(.secondary)
+                        .tracking(1.0)
+                }
+                .frame(maxWidth: .infinity)
+
+                if let limit = hud.health?.speedLimitMPH {
+                    SpeedLimitSign(value: u.limit(limit))
+                }
             }
-            .frame(maxWidth: .infinity)
-
-            if let limit = hud.health?.speedLimitMPH {
-                SpeedLimitSign(value: u.limit(limit))
+            .onTapGesture {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                    hud.minimal.toggle()
+                }
             }
-        }
-        .onTapGesture { hud.minimal.toggle() }
-    }
-}
 
-struct SpeedLimitSign: View {
-    let value: Int
-    var body: some View {
-        VStack(spacing: 0) {
-            Text("SPEED").font(.system(size: 11, weight: .bold))
-            Text("LIMIT").font(.system(size: 11, weight: .bold))
-            Text("\(value)").font(.system(size: 34, weight: .heavy, design: .rounded))
-        }
-        .foregroundStyle(.black)
-        .frame(width: 66, height: 86)
-        .background(.white, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.black, lineWidth: 3).padding(3))
-    }
-}
-
-// MARK: - Navigation card
-
-struct NavCard: View {
-    @EnvironmentObject private var hud: HUDViewModel
-
-    var body: some View {
-        if let n = hud.navDisplay {
-            Panel {
+            // Next Turn Navigation Bar
+            if let n = hud.navDisplay {
                 HStack(spacing: 14) {
                     Image(systemName: n.symbol)
-                        .font(.system(size: 46, weight: .bold))
-                        .foregroundStyle(Theme.accent)
-                        .frame(width: 56)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(n.distance).font(.system(size: 32, weight: .bold, design: .rounded))
-                        Text(n.instruction).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                        .font(.system(size: 34, weight: .bold))
+                        .foregroundStyle(Theme.navBlue)
+                        .frame(width: 42)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(n.distance)
+                            .font(.system(size: 22, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+
+                        Text(n.instruction)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.8))
+                            .lineLimit(1)
                     }
+
                     Spacer(minLength: 0)
+
                     if let eta = n.eta {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(eta).font(.headline)
-                            if let rem = n.remaining { Text(rem).font(.caption).foregroundStyle(.secondary) }
-                            Text("ETA").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(eta)
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(Theme.lime)
+                            Text("ETA")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
-            }
-        } else {
-            Button { hud.sheet = .destination } label: {
-                Panel {
-                    HStack {
-                        Image(systemName: "location.magnifyingglass").foregroundStyle(Theme.accent)
-                        Text("Set a destination").font(.headline)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Theme.surface.opacity(0.9), in: RoundedRectangle(cornerRadius: 16))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16)
+                        .stroke(Theme.border, lineWidth: 1)
+                )
+            } else {
+                Button {
+                    hud.sheet = .destination
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "location.magnifyingglass")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Theme.navBlue)
+
+                        Text("Set Destination")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+
                         Spacer()
+
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.secondary)
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 14))
                 }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
     }
 }
 
-// MARK: - Vehicle health strip
+// MARK: - Speed Limit Sign
 
-struct HealthStrip: View {
+struct SpeedLimitSign: View {
+    let value: Int
+
+    var body: some View {
+        VStack(spacing: 1) {
+            Text("SPEED").font(.system(size: 10, weight: .bold))
+            Text("LIMIT").font(.system(size: 10, weight: .bold))
+            Text("\(value)").font(.system(size: 32, weight: .heavy, design: .rounded))
+        }
+        .foregroundStyle(.black)
+        .frame(width: 62, height: 82)
+        .background(.white, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(.black, lineWidth: 3)
+                .padding(2)
+        )
+        .shadow(color: .black.opacity(0.3), radius: 6)
+    }
+}
+
+// MARK: - Bottom Vehicle Stats Bar (Battery, Range, Temp)
+
+struct HUDBottomBar: View {
     @EnvironmentObject private var hud: HUDViewModel
     @EnvironmentObject private var settings: AppSettings
 
     var body: some View {
         if let h = hud.health {
-            let tireLow = h.tirePSI.minimum < settings.lowTirePSI
-            HStack(spacing: 8) {
-                StatChip(label: "HEALTH", value: "\(h.healthScore)",
-                         tint: h.healthScore >= 80 ? Theme.good : (h.healthScore >= 60 ? Theme.warn : Theme.bad))
-                StatChip(label: "RANGE", value: settings.useMetric
-                         ? "\(Int(h.rangeMiles * 1.609)) km" : "\(Int(h.rangeMiles)) mi")
-                StatChip(label: "BATTERY", value: "\(h.batteryPercent)%")
-                StatChip(label: "TIRE MIN", value: String(format: "%.0f psi", h.tirePSI.minimum),
-                         tint: tireLow ? Theme.warn : .white)
+            HStack(spacing: 10) {
+                // Battery
+                hudStatCard(
+                    icon: "battery.75",
+                    label: "\(h.batteryPercent)%",
+                    sublabel: "\(Int(h.rangeMiles)) mi",
+                    tint: Theme.lime
+                )
+
+                // Range
+                hudStatCard(
+                    icon: "point.topleft.down.to.point.bottomright.curvepath",
+                    label: "RANGE",
+                    sublabel: settings.useMetric ? "\(Int(h.rangeMiles * 1.609)) km" : "\(Int(h.rangeMiles)) mi",
+                    tint: .white
+                )
+
+                // Temp (Outside temperature)
+                hudStatCard(
+                    icon: "thermometer.medium",
+                    label: "TEMP",
+                    sublabel: settings.useMetric ? "22°C" : "72°F",
+                    tint: .white
+                )
             }
-        } else {
-            Panel { Text("Waiting for vehicle data…").font(.callout).foregroundStyle(.secondary) }
         }
+    }
+
+    private func hudStatCard(icon: String, label: String, sublabel: String, tint: Color) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(tint)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(label)
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(tint)
+                Text(sublabel)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(Theme.border, lineWidth: 1)
+        )
     }
 }
 
-struct StatChip: View {
-    let label: String
-    let value: String
-    var tint: Color = .white
-
-    var body: some View {
-        VStack(spacing: 2) {
-            Text(label).font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
-            Text(value).font(.headline.weight(.bold)).foregroundStyle(tint)
-                .lineLimit(1).minimumScaleFactor(0.7)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
-    }
-}
-
-// MARK: - Alert banner
+// MARK: - Alert Banner
 
 struct AlertBanner: View {
     @EnvironmentObject private var hud: HUDViewModel
@@ -254,7 +378,7 @@ struct AlertBanner: View {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(color)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(alert.title).font(.subheadline.weight(.bold))
+                        Text(alert.title).font(.subheadline.weight(.bold)).foregroundStyle(.white)
                         Text(alert.detail).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -267,14 +391,14 @@ struct AlertBanner: View {
                         Label("Ask Bob", systemImage: "bubble.left.and.text.bubble.right.fill")
                             .font(.footnote.weight(.bold)).frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered).tint(Theme.accent)
+                    .buttonStyle(.bordered).tint(Theme.navBlue)
 
                     if let draft = alert.draft {
                         Button { hud.sheet = .workOrder(draft) } label: {
                             Label("Maximo Work Order", systemImage: "wrench.and.screwdriver.fill")
                                 .font(.footnote.weight(.bold)).frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent).tint(Theme.accent)
+                        .buttonStyle(.borderedProminent).tint(Theme.lime)
                     }
                 }
             }
@@ -285,42 +409,50 @@ struct AlertBanner: View {
     }
 }
 
-// MARK: - Control bar (not mirrored)
+// MARK: - Control Bar
 
-struct ControlBar: View {
+struct HUDControlBar: View {
     @EnvironmentObject private var hud: HUDViewModel
 
     var body: some View {
         HStack {
             if hud.nav.isNavigating || hud.nav.arrived {
-                barButton("xmark.circle", "End Route") { hud.nav.stop() }
+                hudBarButton("xmark.circle.fill", "End Route", tint: Theme.bad) { hud.nav.stop() }
             } else {
-                barButton("location.magnifyingglass", "Navigate") { hud.sheet = .destination }
+                hudBarButton("location.magnifyingglass", "Navigate") { hud.sheet = .destination }
             }
-            barButton("bubble.left.and.text.bubble.right", "Bob") {
+            hudBarButton("bubble.left.and.text.bubble.right.fill", "Bob") {
                 hud.assistant.kind = .bob
                 hud.sheet = .assistant
             }
-            barButton("sparkles", "Orchestrate") {
+            hudBarButton("sparkles", "Orchestrate") {
                 hud.assistant.kind = .orchestrate
                 hud.sheet = .assistant
             }
-            barButton("wrench.and.screwdriver", "Work Order") { hud.sheet = .workOrder(.blank) }
-            barButton(hud.minimal ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
-                      hud.minimal ? "Full" : "Minimal") { hud.minimal.toggle() }
-            barButton("gearshape", "Settings") { hud.sheet = .settings }
+            hudBarButton("wrench.and.screwdriver.fill", "Work Order") { hud.sheet = .workOrder(.blank) }
+            hudBarButton(hud.minimal ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
+                         hud.minimal ? "Full" : "Minimal") {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                    hud.minimal.toggle()
+                }
+            }
         }
     }
 
-    private func barButton(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
+    private func hudBarButton(_ icon: String, _ title: String, tint: Color = .white, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 20, weight: .semibold))
-                Text(title).font(.system(size: 9, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            VStack(spacing: 2) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.system(size: 9, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .foregroundStyle(.white.opacity(0.85))
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .foregroundStyle(.white.opacity(0.85))
+            .padding(.vertical, 6)
         }
         .buttonStyle(.plain)
     }

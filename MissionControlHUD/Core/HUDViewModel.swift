@@ -6,6 +6,7 @@ import UIKit
 enum HUDSheet: Identifiable {
     case settings, assistant, destination
     case workOrder(WorkOrderDraft)
+    case conditionWorkOrder(String)
 
     var id: String {
         switch self {
@@ -13,6 +14,7 @@ enum HUDSheet: Identifiable {
         case .assistant: return "assistant"
         case .destination: return "destination"
         case .workOrder(let d): return "wo-\(d.summary)"
+        case .conditionWorkOrder(let n): return "cwo-\(n)"
         }
     }
 }
@@ -34,6 +36,11 @@ final class HUDViewModel: ObservableObject {
 
     @Published var health: VehicleHealth?
     @Published var alerts: [HUDAlert] = []
+    // Maximo Condition Monitoring conditions, from the shared backend (see HUDViewModel+Conditions.swift).
+    @Published var conditions: [VehicleCondition] = []
+    @Published var conditionBusy: String?
+    @Published var conditionError: String?
+    @Published var conditionMessage: String?
     @Published var dataStatus = "Starting…"
     @Published var minimal = false
     @Published var sheet: HUDSheet?
@@ -133,6 +140,7 @@ final class HUDViewModel: ObservableObject {
         demoTimer = nil
 
         if settings.demoMode {
+            conditions = []
             health = DemoData.health
             recomputeAlerts()
             dataStatus = "Demo data"
@@ -147,6 +155,7 @@ final class HUDViewModel: ObservableObject {
             pollTask = Task { [weak self] in
                 while !Task.isCancelled {
                     await self?.refreshHealth()
+                    await self?.refreshConditions()
                     try? await Task.sleep(nanoseconds: 30_000_000_000)
                 }
             }
@@ -160,8 +169,7 @@ final class HUDViewModel: ObservableObject {
             return
         }
         do {
-            let h = try await MissionControlClient(baseURL: url,
-                                                   token: KeychainStore.get(.missionControlToken)).fetchHealth()
+            let h = try await MissionControlClient.current(baseURL: url).fetchHealth()
             health = h
             recomputeAlerts()
             dataStatus = "Live"
@@ -192,33 +200,21 @@ final class HUDViewModel: ObservableObject {
         await assistant.send(context: assistantContext)
     }
 
+    /// Work orders go through Mission Control, which holds the Maximo key; the phone never sees it.
     func createWorkOrder(_ draft: WorkOrderDraft) async throws -> String {
-        let s = settings
-        if s.maximoURL.trimmed.isEmpty {
-            if s.demoMode {
-                try? await Task.sleep(nanoseconds: 700_000_000)
-                return "DEMO-\(Int.random(in: 1000...9999))"
-            }
-            throw APIError("Maximo isn't configured. Open Settings → Maximo.")
+        let url = settings.missionControlURL.trimmed
+        if settings.demoMode || url.isEmpty {
+            guard settings.demoMode else { throw APIError("Set the Mission Control URL in Settings and sign in.") }
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            return "DEMO-\(Int.random(in: 1000...9999))"
         }
-        guard let key = KeychainStore.get(.maximoAPIKey), !key.isEmpty else {
-            throw APIError("No Maximo API key. Add it in Settings or sync from Vault.")
-        }
-        var d = draft
-        if (d.assetNum ?? "").isEmpty {
-            d.assetNum = health?.assetNum ?? (s.assetNum.isEmpty ? nil : s.assetNum)
-        }
-        let client = MaximoClient(baseURL: s.maximoURL, apiKey: key, siteID: s.maximoSite, orgID: s.maximoOrg)
-        let created = try await client.createWorkOrder(d)
-        return created.wonum ?? "created"
+        return try await MissionControlClient.current(baseURL: url).createHUDWorkOrder(draft)
     }
 
     func recentWorkOrders() async -> [WorkOrderSummary] {
-        let s = settings
-        guard !s.maximoURL.trimmed.isEmpty,
-              let key = KeychainStore.get(.maximoAPIKey), !key.isEmpty else { return [] }
-        let client = MaximoClient(baseURL: s.maximoURL, apiKey: key, siteID: s.maximoSite, orgID: s.maximoOrg)
-        return (try? await client.recentHUDWorkOrders()) ?? []
+        let url = settings.missionControlURL.trimmed
+        guard !settings.demoMode, !url.isEmpty else { return [] }
+        return (try? await MissionControlClient.current(baseURL: url).recentHUDWorkOrders()) ?? []
     }
 
     // MARK: Vault
@@ -250,7 +246,7 @@ final class HUDViewModel: ObservableObject {
         }
     }
 
-    /// Reads KV v2 fields: maximo_apikey, orchestrate_apikey, bob_apikey, missioncontrol_token
+    /// Reads KV v2 fields: orchestrate_apikey, bob_apikey, missioncontrol_token
     func syncFromVault() async -> String {
         let s = settings
         guard !s.vaultURL.trimmed.isEmpty else { return "Enter the Vault URL first." }
@@ -259,7 +255,6 @@ final class HUDViewModel: ObservableObject {
             let secrets = try await VaultClient(baseURL: s.vaultURL, token: token)
                 .readKV2(mount: s.vaultMount, path: s.vaultSecretPath)
             let map: [(String, SecretKey)] = [
-                ("maximo_apikey", .maximoAPIKey),
                 ("orchestrate_apikey", .orchestrateAPIKey),
                 ("bob_apikey", .bobAPIKey),
                 ("missioncontrol_token", .missionControlToken)

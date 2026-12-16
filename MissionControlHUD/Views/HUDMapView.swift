@@ -10,16 +10,18 @@ struct HUDMapView: View {
             UserAnnotation()
             if let route = hud.nav.route {
                 MapPolyline(route.polyline)
-                    .stroke(Theme.accent, lineWidth: 7)
+                    .stroke(Theme.navBlue, lineWidth: 6)
             }
             if let item = hud.nav.destination {
                 Marker(item.name ?? "Destination", coordinate: item.placemark.coordinate)
+                    .tint(Theme.lime)
             }
         }
         .mapStyle(.standard(elevation: .realistic,
                             emphasis: .muted,
                             pointsOfInterest: .excludingAll,
                             showsTraffic: true))
+        .mapControlVisibility(.hidden)
         .allowsHitTesting(false)
     }
 }
